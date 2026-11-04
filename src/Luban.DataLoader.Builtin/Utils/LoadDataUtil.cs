@@ -74,7 +74,7 @@ static class LoadDataUtil
 
     public static string FormatDateTime(DateTime datetime)
     {
-        return datetime.ToString("yyyy-M-d HH:mm:ss");
+        return datetime.ToString("yyyy-M-d HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static byte[] StreamToBytes(Stream stream)

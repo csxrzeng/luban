@@ -217,7 +217,9 @@ class SheetDataCreator : ITypeFuncVisitor<RowColumnSheet, TitleRow, DType>
             return nullable ? null : string.Empty;
         }
 
-        string s = d is string str ? str : d.ToString();
+        // Excel 日期单元格在 string 字段上会落到 DateTime；默认 ToString 依赖 CurrentCulture
+        // （Win zh-CN vs macOS en-US 等），会导致 tbfuitext 等表跨平台 bytes 不一致。
+        string s = DataUtil.CellValueToInvariantString(d);
 
         if (nullable && string.IsNullOrEmpty(s))
         {
@@ -252,11 +254,7 @@ class SheetDataCreator : ITypeFuncVisitor<RowColumnSheet, TitleRow, DType>
         {
             return null;
         }
-        if (d is System.DateTime datetime)
-        {
-            return new DDateTime(datetime);
-        }
-        return DataUtil.CreateDateTime(d.ToString());
+        return DataUtil.CreateDateTimeFromCell(d);
     }
 
     private bool TryGetBeanField(TitleRow row, DefField field, out TitleRow ele)

@@ -174,11 +174,7 @@ class ExcelStreamDataCreator : ITypeFuncVisitor<ExcelStream, DType>
         {
             return null;
         }
-        if (d is System.DateTime datetime)
-        {
-            return new DDateTime(datetime);
-        }
-        return DataUtil.CreateDateTime(d.ToString());
+        return DataUtil.CreateDateTimeFromCell(d);
     }
 
     private List<DType> CreateBeanFields(DefBean bean, ExcelStream stream)

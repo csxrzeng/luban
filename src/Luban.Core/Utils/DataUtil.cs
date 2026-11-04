@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Luban.Datas;
 using Luban.Defs;
@@ -36,7 +37,37 @@ public static class DataUtil
 
     public static string FormatDateTime(DateTime datetime)
     {
-        return datetime.ToString("yyyy-M-d HH:mm:ss");
+        return datetime.ToString("yyyy-M-d HH:mm:ss", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// 将 Excel 单元格值转为与 Culture 无关的字符串，避免 DateTime/数值 ToString 随 OS 区域设置变化。
+    /// </summary>
+    public static string CellValueToInvariantString(object d)
+    {
+        return d switch
+        {
+            null => null,
+            string s => s,
+            DateTime dt => FormatDateTime(dt),
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => d.ToString(),
+        };
+    }
+
+    public static DDateTime CreateDateTimeFromCell(object d)
+    {
+        switch (d)
+        {
+            case DateTime datetime:
+                return new DDateTime(datetime);
+            case double oa:
+                return new DDateTime(DateTime.FromOADate(oa));
+            case float oaFloat:
+                return new DDateTime(DateTime.FromOADate(oaFloat));
+            default:
+                return CreateDateTime(CellValueToInvariantString(d));
+        }
     }
 
     public static byte[] StreamToBytes(Stream stream)

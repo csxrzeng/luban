@@ -48,6 +48,15 @@ luban标准化了游戏配置开发工作流，可以极大提升策划和程序
 --xargs l10n.provider=gameframex --xargs l10n.textFile.keyFieldName=key  --xargs l10n.textFile.path=./Excels/Tables/Localization/
 ```
 
+### 跨平台导表确定性（Culture / 历史时区）
+
+Excel 单元格若为日期：
+
+- `string` 字段不再调用依赖 `CurrentCulture` 的 `ToString()`，统一为 `yyyy-M-d HH:mm:ss`（Invariant）。
+- `datetime` 转 unix 秒时，对 1970 年前的墙钟时间用近代同月日探测时区偏移，避免 macOS `Asia/Shanghai` 历史 LMT（+08:05）与 Windows `China Standard Time`（+08:00）导致的 300 秒差。
+
+典型受影响表：`tables_tbfuitext`、`tables_tbgachapool`。
+
 ### 增加自动导表的文件名称扩展识别
 
 #### 导出参数(必须配置)

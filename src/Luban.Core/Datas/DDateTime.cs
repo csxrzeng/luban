@@ -42,8 +42,26 @@ public class DDateTime : DType
 
     public long GetUnixTime(TimeZoneInfo asTimeZone)
     {
-        var destDateTime = TimeZoneInfo.ConvertTime(Time, asTimeZone, TimeZoneInfo.Utc);
-        return new DateTimeOffset(destDateTime).ToUnixTimeSeconds();
+        // Excel 读出的 DateTime 一般为 Unspecified，表示配置时区墙钟时间。
+        // 直接 ConvertTime 会吃进各 OS 对 1970 年前历史时区的差异
+        // （例如 macOS Asia/Shanghai 在 1901 前为 LMT +08:05，Windows China Standard Time 固定 +08:00），
+        // 导致同一份表跨平台导出的 datetime unix 秒不一致。对早期日期改用近代同月日探测偏移。
+        var local = DateTime.SpecifyKind(Time, DateTimeKind.Unspecified);
+        var offset = GetStableUtcOffset(asTimeZone, local);
+        return new DateTimeOffset(local, offset).ToUnixTimeSeconds();
+    }
+
+    private static TimeSpan GetStableUtcOffset(TimeZoneInfo timeZone, DateTime localUnspecified)
+    {
+        DateTime probe = localUnspecified;
+        if (localUnspecified.Year < 1970)
+        {
+            int day = Math.Min(localUnspecified.Day, DateTime.DaysInMonth(2000, localUnspecified.Month));
+            probe = new DateTime(2000, localUnspecified.Month, day,
+                localUnspecified.Hour, localUnspecified.Minute, localUnspecified.Second,
+                localUnspecified.Millisecond, DateTimeKind.Unspecified);
+        }
+        return timeZone.GetUtcOffset(probe);
     }
 
     public override void Apply<T>(IDataActionVisitor<T> visitor, T x)
