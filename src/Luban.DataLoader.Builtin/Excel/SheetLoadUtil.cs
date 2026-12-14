@@ -31,7 +31,21 @@ public static class SheetLoadUtil
         s_logger.Trace("{filename} {sheet}", rawUrl, sheetName);
         s_curExcel.Value = rawUrl;
         string ext = Path.GetExtension(rawUrl);
-        using (var reader = ext != ".csv" ? ExcelReaderFactory.CreateReader(stream) : ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration() { FallbackEncoding = DetectCsvEncoding(stream) }))
+        // OpenXML 需保留一份字节：ExcelDataReader 释放时会关掉流，公式补全还要再读 zip
+        byte[] openXmlBytes = null;
+        Stream workStream = stream;
+        if (IsOpenXmlExcel(ext))
+        {
+            using (var ms = new MemoryStream())
+            {
+                stream.CopyTo(ms);
+                openXmlBytes = ms.ToArray();
+            }
+            workStream = new MemoryStream(openXmlBytes, writable: false);
+        }
+        using (var reader = ext != ".csv"
+                   ? ExcelReaderFactory.CreateReader(workStream)
+                   : ExcelReaderFactory.CreateCsvReader(workStream, new ExcelReaderConfiguration() { FallbackEncoding = DetectCsvEncoding(workStream) }))
         {
             do
             {
@@ -40,7 +54,15 @@ public static class SheetLoadUtil
                     RawSheet sheet;
                     try
                     {
-                        sheet = ParseRawSheet(reader);
+                        Stream formulaStream = openXmlBytes != null ? new MemoryStream(openXmlBytes, writable: false) : null;
+                        try
+                        {
+                            sheet = ParseRawSheet(reader, formulaStream, rawUrl);
+                        }
+                        finally
+                        {
+                            formulaStream?.Dispose();
+                        }
                     }
                     catch (Exception e)
                     {
@@ -55,7 +77,13 @@ public static class SheetLoadUtil
         }
     }
 
-    private static RawSheet ParseRawSheet(IExcelDataReader reader)
+    private static bool IsOpenXmlExcel(string ext)
+    {
+        return string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(ext, ".xlsm", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static RawSheet ParseRawSheet(IExcelDataReader reader, Stream openXmlStream, string rawUrl)
     {
         bool orientRow;
 
@@ -63,7 +91,7 @@ public static class SheetLoadUtil
         {
             return null;
         }
-        var cells = ParseRawSheetContent(reader, orientRow, false);
+        var cells = ParseRawSheetContent(reader, orientRow, false, openXmlStream, rawUrl);
         ValidateTitles(cells);
         var title = ParseTitle(cells, reader.MergeCells, orientRow);
         cells.RemoveAll(c => IsNotDataRow(c));
@@ -477,7 +505,8 @@ public static class SheetLoadUtil
 
     const int maxEmptyRowCount = 300;
 
-    private static List<List<Cell>> ParseRawSheetContent(IExcelDataReader reader, bool orientRow, bool headerOnly)
+    private static List<List<Cell>> ParseRawSheetContent(IExcelDataReader reader, bool orientRow, bool headerOnly,
+        Stream openXmlStream = null, string rawUrl = null)
     {
         // TODO 优化性能
         // 几个思路
@@ -514,6 +543,13 @@ public static class SheetLoadUtil
             }
         } while (reader.Read());
 
+        // 仅在完整读表时补公式。headerOnly（表头/schema）尚未读到数据行，
+        // 此时按 Excel 行号去取 B9 等引用会误报「ref empty」。
+        if (openXmlStream != null && !headerOnly)
+        {
+            XlsxSimpleFormulaFiller.FillMissingValues(rawUrl ?? s_curExcel.Value, reader.Name, openXmlStream, originRows);
+        }
+
         List<List<Cell>> finalRows;
 
         if (orientRow)
@@ -542,7 +578,20 @@ public static class SheetLoadUtil
     {
         s_logger.Trace("{filename} {sheet}", rawUrl, sheetName);
         string ext = Path.GetExtension(rawUrl);
-        using (var reader = ext != ".csv" ? ExcelReaderFactory.CreateReader(stream) : ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration() { FallbackEncoding = DetectCsvEncoding(stream) }))
+        byte[] openXmlBytes = null;
+        Stream workStream = stream;
+        if (IsOpenXmlExcel(ext))
+        {
+            using (var ms = new MemoryStream())
+            {
+                stream.CopyTo(ms);
+                openXmlBytes = ms.ToArray();
+            }
+            workStream = new MemoryStream(openXmlBytes, writable: false);
+        }
+        using (var reader = ext != ".csv"
+                   ? ExcelReaderFactory.CreateReader(workStream)
+                   : ExcelReaderFactory.CreateCsvReader(workStream, new ExcelReaderConfiguration() { FallbackEncoding = DetectCsvEncoding(workStream) }))
         {
             do
             {
@@ -550,10 +599,18 @@ public static class SheetLoadUtil
                 {
                     try
                     {
-                        var tableDefInfo = ParseSheetTableDefInfo(rawUrl, reader);
-                        if (tableDefInfo != null)
+                        Stream formulaStream = openXmlBytes != null ? new MemoryStream(openXmlBytes, writable: false) : null;
+                        try
                         {
-                            return tableDefInfo;
+                            var tableDefInfo = ParseSheetTableDefInfo(rawUrl, reader, formulaStream);
+                            if (tableDefInfo != null)
+                            {
+                                return tableDefInfo;
+                            }
+                        }
+                        finally
+                        {
+                            formulaStream?.Dispose();
                         }
                     }
                     catch (Exception e)
@@ -567,7 +624,7 @@ public static class SheetLoadUtil
         throw new Exception($"{rawUrl} 没有找到有效的表定义");
     }
 
-    private static RawSheetTableDefInfo ParseSheetTableDefInfo(string rawUrl, IExcelDataReader reader)
+    private static RawSheetTableDefInfo ParseSheetTableDefInfo(string rawUrl, IExcelDataReader reader, Stream openXmlStream)
     {
         bool orientRow;
 
@@ -575,7 +632,7 @@ public static class SheetLoadUtil
         {
             return null;
         }
-        var cells = ParseRawSheetContent(reader, orientRow, true);
+        var cells = ParseRawSheetContent(reader, orientRow, true, openXmlStream, rawUrl);
         var title = ParseTitle(cells, reader.MergeCells, orientRow);
 
         int typeRowIndex = cells.FindIndex(row => IsTypeRow(row));
